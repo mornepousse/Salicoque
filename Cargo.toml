@@ -1,6 +1,6 @@
 [package]
 name = "salicoque"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 description = "Salicoque : cinq jeux de solitaire, défis du jour et carrière"
 license = "MIT"
@@ -20,7 +20,10 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
     "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode",
-    "AudioNode", "AudioParam", "Document", "Element", "GainNode", "HtmlCanvasElement", "Storage", "Window",
+    "AudioNode", "AudioParam", "CanvasRenderingContext2d", "CssStyleDeclaration", "Document", "DomRect",
+    "Element", "Event", "EventTarget", "GainNode", "HtmlCanvasElement", "HtmlElement", "ImageData",
+    "KeyboardEvent", "Location", "MouseEvent", "Node", "Performance", "PointerEvent", "Storage",
+    "WheelEvent", "Window", "console",
 ] }
 
 [build-dependencies]

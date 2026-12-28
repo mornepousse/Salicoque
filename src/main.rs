@@ -12,6 +12,8 @@ mod profile;
 mod rules;
 mod screens;
 mod session;
+#[cfg(any(target_arch = "wasm32", test))]
+mod soft;
 mod solver;
 mod sound;
 mod store;

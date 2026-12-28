@@ -635,3 +635,55 @@ fn indices_sans_fil_de_calcul() {
         assert!(whole.is_some() && whole == parts, "{m:?}");
     }
 }
+
+/// Affichage de secours : redessiner les seuls carreaux changés donne la même
+/// image que tout redessiner. Avec IMAGES=dossier, enregistre les images.
+#[test]
+fn dessin_sans_carte_graphique() {
+    use crate::soft::Soft;
+    let ctx = Context::default();
+    crate::ui::setup(&ctx);
+    let mut app = App::new(crate::desktop::demo_profile(), false, crate::sound::Player::silent());
+    let (mut live, mut deltas) = (Soft::default(), Vec::new());
+    let (size, mut worst) = ([1240, 800], 0.0f64);
+    for n in 0..90 {
+        let mut events = vec![];
+        if n == 30 {
+            app.start_level(Mode::Klondike, 0);
+        }
+        if n > 70 {
+            events.push(Event::PointerMoved(pos2(400.0 + 4.0 * n as f32, 420.0)));
+        }
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1240.0, 800.0))),
+            time: Some(n as f64 / 30.0),
+            max_texture_side: Some(4096),
+            events,
+            focused: true,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.frame(ui));
+        let prims = ctx.tessellate(std::mem::take(&mut out.shapes), 1.0);
+        let copy = |d: &TexturesDelta| TexturesDelta { set: d.set.clone(), free: d.free.clone() };
+        deltas.push(copy(&out.textures_delta));
+        let t = std::time::Instant::now();
+        live.paint(size, 1.0, &prims, std::mem::take(&mut out.textures_delta));
+        worst = worst.max(t.elapsed().as_secs_f64());
+        if [25, 40, 89].contains(&n) {
+            let mut fresh = Soft::default();
+            for d in &deltas[..deltas.len() - 1] {
+                fresh.paint(size, 1.0, &[], copy(d));
+            }
+            fresh.paint(size, 1.0, &prims, copy(deltas.last().unwrap()));
+            assert!(live.px == fresh.px, "image {n}");
+            assert!(live.px.iter().collect::<std::collections::HashSet<_>>().len() > 500);
+            if let Ok(dir) = std::env::var("IMAGES") {
+                let mut pm = tiny_skia::Pixmap::new(1240, 800).unwrap();
+                pm.data_mut().copy_from_slice(live.px.as_flattened());
+                pm.save_png(format!("{dir}/soft-{n}.png")).unwrap();
+            }
+        }
+    }
+    deltas.iter_mut().for_each(|d| d.clear());
+    println!("image la plus lente : {:.1} ms", worst * 1000.0);
+}

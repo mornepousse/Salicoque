@@ -594,58 +594,64 @@ pub fn table(id: u8, w: u32, h: u32) -> Pixmap {
 }
 
 /// Planche de contrôle : toutes les cartes et tous les dos sur une image.
-/// L'icône : une salicoque sur une carte, posée sur le tapis vert.
+/// L'icône : une salicoque enroulée autour d'un pique, sur le tapis vert.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn icon(size: u32) -> Pixmap {
+    let small = size <= 32;
     let mut k = Canvas::new(size, size, size as f32 / 100.0);
-    k.fill(&rrect(2.0, 2.0, 96.0, 96.0, 21.0), 0x1C5B42);
-    k.fill(&rrect(2.0, 2.0, 96.0, 93.0, 21.0), 0x2C7A55);
-    let card = |k: &mut Canvas, turn: f32, c: u32| {
-        k.with(Transform::from_rotate_at(turn, 50.0, 90.0), |k| {
-            k.fill_c(&rrect(19.0, 13.0, 64.0, 78.0, 7.0), Color::from_rgba8(0, 0, 0, 50));
-            k.fill(&rrect(18.0, 11.0, 64.0, 78.0, 7.0), c);
+    let (ground, body, dark, cream) = (0x17503A, 0xF58A6C, 0xD9604A, 0xFFF1DF);
+    k.fill(&rrect(3.0, 3.0, 94.0, 94.0, 22.0), ground);
+    // Ligne du dos : une spirale qui se resserre, de la tête (0) à la queue (1).
+    let mid = |t: f32| {
+        let a = (188.0 + 246.0 * t).to_radians();
+        let r = 28.0 - 3.5 * t;
+        (51.0 + r * a.cos(), 51.5 + r * a.sin(), a)
+    };
+    let half = |t: f32| if t < 0.2 { 12.0 * (0.12 + 0.88 * (t / 0.2 * 1.5708).sin()) } else { 12.0 - 8.2 * ((t - 0.2) / 0.8).powf(1.15) };
+    let side = |t: f32, k: f32| {
+        let (x, y, a) = mid(t);
+        (x + a.cos() * half(t) * k, y + a.sin() * half(t) * k)
+    };
+    // Queue : trois palmes.
+    let (tx, ty, ta) = mid(1.0);
+    for (turn, len, c) in [(-34.0, 15.0, dark), (34.0, 15.0, dark), (0.0, 17.0, body)] {
+        k.with(Transform::from_translate(tx, ty).pre_rotate(ta.to_degrees() + 90.0 + turn), |k| {
+            let d = format!("M-2 0 C{} -5.5 {} -5 {len} 0 C{} 5 {} 5.5 -2 0 Z", len * 0.4, len * 0.85, len * 0.85, len * 0.4);
+            k.d(&d, c);
         });
-    };
-    card(&mut k, -9.0, 0x9E2B36);
-    card(&mut k, 4.0, PAPER);
-    let (body, dark, light) = (0xEE7158, 0xB93F33, 0xFFB59A);
-    // Le corps suit un arc : `t` va de la tête (0) à la queue (1).
-    let at = |t: f32| {
-        let a = (200.0 + 235.0 * t).to_radians();
-        let r = 19.5 - 2.5 * t;
-        (51.0 + r * a.cos(), 50.0 + r * a.sin(), 11.5 - 6.0 * t)
-    };
-    // Antennes et pattes, derrière le corps.
-    k.dl("M31 41 C22 30 26 20 40 18", dark, 1.7);
-    k.dl("M31 42 C20 36 18 26 25 18", dark, 1.7);
-    for i in 0..5 {
-        let (x, y, r) = at(0.16 + i as f32 * 0.13);
-        let (dx, dy) = (51.0 - x, 50.0 - y);
-        let l = (dx * dx + dy * dy).sqrt();
-        let (dx, dy) = (dx / l, dy / l);
-        let (sx, sy) = (x + dx * r * 0.8, y + dy * r * 0.8);
+    }
+    // Corps d'un seul tenant.
+    let mut b = PathBuilder::new();
+    let n = 60;
+    for i in 0..=n {
+        let (x, y) = side(i as f32 / n as f32, 1.0);
+        if i == 0 { b.move_to(x, y) } else { b.line_to(x, y) }
+    }
+    for i in (0..=n).rev() {
+        let (x, y) = side(i as f32 / n as f32, -1.0);
+        b.line_to(x, y);
+    }
+    b.close();
+    k.fill(&b.finish().unwrap(), body);
+    // Anneaux : de fines coupes courbes.
+    let cuts: &[f32] = if small { &[0.36, 0.58, 0.8] } else { &[0.34, 0.47, 0.6, 0.73, 0.86] };
+    for &t in cuts {
+        let (a, c, m) = (side(t, 1.12), side(t, -1.12), side(t + 0.045, 0.0));
         let mut b = PathBuilder::new();
-        b.move_to(sx, sy);
-        b.quad_to(sx + dx * 4.0, sy + dy * 4.0, sx + dx * 5.0 - dy * 3.5, sy + dy * 5.0 + dx * 3.5);
-        k.stroke(&b.finish().unwrap(), dark, 2.0);
+        b.move_to(a.0, a.1);
+        b.quad_to(m.0 * 2.0 - (a.0 + c.0) / 2.0, m.1 * 2.0 - (a.1 + c.1) / 2.0, c.0, c.1);
+        k.stroke(&b.finish().unwrap(), ground, if small { 3.4 } else { 2.0 });
     }
-    // Queue en éventail.
-    let (x, y, _) = at(1.0);
-    for (turn, c) in [(-32.0, dark), (32.0, dark), (0.0, body)] {
-        k.with(Transform::from_translate(x, y).pre_rotate(172.0 + turn), |k| k.oval(8.0, 0.0, 9.0, 3.6, c));
+    // Antennes et œil.
+    let (hx, hy) = side(0.03, 0.4);
+    let w = if small { 3.2 } else { 1.9 };
+    k.dl(&format!("M{hx} {hy} C{} {} {} {} {} {}", hx - 5.0, hy + 14.0, hx - 1.0, hy + 26.0, hx + 10.0, hy + 33.0), body, w);
+    if !small {
+        k.dl(&format!("M{hx} {hy} C{} {} {} {} {} {}", hx + 2.0, hy + 11.0, hx + 6.0, hy + 18.0, hx + 14.0, hy + 22.0), body, w);
     }
-    // Anneaux, de la queue vers la tête.
-    for i in (0..=6).rev() {
-        let (x, y, r) = at(i as f32 / 6.0);
-        k.circle(x, y, r + 0.9, dark);
-        k.circle(x, y, r, body);
-        let (dx, dy) = ((x - 51.0) / 20.0, (y - 50.0) / 20.0);
-        k.circle(x + dx * r * 0.42, y + dy * r * 0.42, r * 0.36, light);
-    }
-    // Rostre et œil.
-    k.d("M36 32.5 L14 33 L24 43 Z", body);
-    k.circle(31.5, 41.0, 2.9, PAPER);
-    k.circle(31.0, 41.2, 1.9, INK);
+    let (ex, ey) = side(0.13, 0.12);
+    k.circle(ex, ey, if small { 3.4 } else { 2.7 }, ground);
+    k.suit(0, 52.0, 51.5, if small { 27.0 } else { 24.0 }, cream);
     k.pm
 }
 
