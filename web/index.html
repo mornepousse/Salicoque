@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Salicoque, cinq jeux de solitaire</title>
+<meta name="description" content="Klondike, Spider, FreeCell, Pyramid et TriPeaks : niveaux, défis du jour et carrière.">
+<meta name="theme-color" content="#1c5b42">
+<link rel="icon" type="image/png" href="icone.png">
+<link rel="apple-touch-icon" href="icone.png">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1c5b42; overscroll-behavior: none; }
+#jeu { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+#attente { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center;
+  color: #fcfaf5; font: 18px/1.5 system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<canvas id="jeu"></canvas>
+<div id="attente" role="status">Les cartes arrivent…</div>
+<noscript>Ce jeu a besoin de JavaScript.</noscript>
+<script type="module">
+import init from "./salicoque.js";
+document.getElementById("jeu").addEventListener("contextmenu", e => e.preventDefault());
+init().catch(e => {
+  // Le démarrage normal passe parfois par une exception de contrôle.
+  if (String(e).includes("exceptions for control flow")) return;
+  console.error(e);
+  const a = document.getElementById("attente");
+  if (a) a.textContent = "Le jeu n'a pas pu se charger. Recharge la page, ou essaie un navigateur plus récent.";
+});
+</script>
+</body>
+</html>

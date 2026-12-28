@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Salicoque
+GenericName=Solitaire
+Comment=Klondike, Spider, FreeCell, Pyramid et TriPeaks
+Exec=salicoque
+Icon=salicoque
+Terminal=false
+Categories=Game;CardGame;
+Keywords=solitaire;patience;cartes;klondike;spider;freecell;
+StartupWMClass=salicoque
