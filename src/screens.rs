@@ -84,9 +84,17 @@ impl App {
         // Un titre et ce que la donne représente.
         let sub = label(s.spec, &s.source);
         let tx = back.right() + 6.0;
-        p.text(pos2(tx, mid + 2.0), Align2::LEFT_BOTTOM, mode.name(), serif(18.0), CREAM);
+        let name = p.text(pos2(tx, mid + 2.0), Align2::LEFT_BOTTOM, mode.name(), serif(18.0), CREAM);
         let title_w = if Self::compact(full) { (full.width() * 0.4 - 40.0).clamp(96.0, 190.0) } else { 190.0 };
-        text_in(&p, pos2(tx, mid + 4.0), Align2::LEFT_TOP, &sub, txt(12.5), dim(), title_w);
+        let diff = Profile::diff_of(&s.source);
+        // Fenêtre étroite : la médaille suit le nom du jeu, faute de place dessous.
+        let (lead, at) = match Self::compact(full) {
+            true => (0.0, pos2(name.right() + 13.0, name.center().y)),
+            false if diff < DIFFS.len() => (18.0, pos2(tx + 7.0, mid + 12.5)),
+            false => (0.0, name.min),
+        };
+        self.deck.medal(&p, at, 14.0, diff);
+        text_in(&p, pos2(tx + lead, mid + 4.0), Align2::LEFT_TOP, &sub, txt(12.5), dim(), title_w - lead);
 
         // Actions à droite.
         let free = matches!(s.source, Source::Free { .. });
@@ -205,7 +213,7 @@ impl App {
         y += 52.0;
         let reward = self.reward.clone().unwrap_or_default();
         if let (Source::Career { level }, true, false) = (&s.source, won, s.assisted) {
-            stars(&mut self.deck, &p, pos2(cx, y + 16.0), 34.0, reward.stars, GOLD, Color32::from_white_alpha(38));
+            stars(&mut self.deck, &p, pos2(cx, y + 16.0), 34.0, reward.stars, tier(level / pool::PER_CHAPTER), Color32::from_white_alpha(38));
             let (m, t) = pool::career_par(mode, *level);
             y += 42.0;
             let line = format!("Gagner  ·  {m} coups au plus  ·  moins de {}", clock(t));
@@ -273,7 +281,7 @@ impl App {
         let next = match (&s.source, won_own) {
             _ if between => "Distribution suivante",
             (Source::Free { .. }, _) => "Nouvelle partie",
-            (Source::Career { level }, true) if level + 1 < pool::LEVELS => "Niveau suivant",
+            (Source::Career { level }, true) if (level + 1) % pool::PER_CHAPTER != 0 => "Niveau suivant",
             (Source::Daily { .. }, true) => "Voir le calendrier",
             _ => "Recommencer",
         };
@@ -288,7 +296,7 @@ impl App {
         } else if go {
             match (&s.source, won_own) {
                 (Source::Free { .. }, _) => self.redeal(),
-                (Source::Career { level }, true) if level + 1 < pool::LEVELS => self.start_level(mode, level + 1),
+                (Source::Career { level }, true) if (level + 1) % pool::PER_CHAPTER != 0 => self.start_level(mode, level + 1),
                 (Source::Daily { .. }, true) => self.leave(),
                 _ => self.restart(),
             }
@@ -489,7 +497,7 @@ impl App {
             };
             text_in(&p, pos2(x, r.bottom() - 38.0), Align2::LEFT_TOP, &s, txt(13.5), c, tw - 26.0);
             let done = self.p.levels_done(m);
-            bar(&p, Rect::from_min_size(pos2(x, r.bottom() - 14.0), vec2(tw - 32.0, 4.0)), done as f32 / 100.0);
+            bar(&p, Rect::from_min_size(pos2(x, r.bottom() - 14.0), vec2(tw - 32.0, 4.0)), done as f32 / pool::LEVELS as f32);
             if resp.clicked() {
                 self.screen = Screen::Mode(m);
             }
@@ -526,7 +534,8 @@ impl App {
                 self.deck.suit(&p, ic, 15.0, [0, 1, 2, 3, 0][i], CREAM);
             }
             text_in(&p, pos2(c.center().x, c.bottom() - 24.0), Align2::CENTER_BOTTOM, m.name(), bold(14.0), CREAM, cw - 12.0);
-            text_in(&p, pos2(c.center().x, c.bottom() - 23.0), Align2::CENTER_TOP, DIFFS[diff], txt(12.5), dim(), cw - 12.0);
+            let t = text_in(&p, pos2(c.center().x + 8.5, c.bottom() - 23.0), Align2::CENTER_TOP, DIFFS[diff], txt(12.5), dim(), cw - 29.0);
+            self.deck.medal(&p, pos2(t.left() - 10.0, t.center().y), 14.0, diff);
             if resp.clicked() {
                 self.start_daily(self.today, m);
                 return y + h;
@@ -589,7 +598,7 @@ impl App {
         let mut ly = y;
         let (mut variant, mut diff) = self.p.settings.last[m as usize];
         if !m.variants().contains(&variant) {
-            variant = m.variants()[0];
+            variant = m.usual();
         }
         let lh = 24.0 + 30.0 + if m.variants().len() > 1 { 74.0 } else { 0.0 } + 28.0 + 3.0 * 42.0 + 60.0 + if saved.is_some() { 66.0 } else { 0.0 };
         p.rect_filled(Rect::from_min_size(pos2(a.left(), y), vec2(lw, lh)), 14.0, panel());
@@ -625,7 +634,7 @@ impl App {
         for i in 0..6 {
             let b = Rect::from_min_size(pos2(x + (i % 2) as f32 * (w + 6.0), ly + (i / 2) as f32 * 42.0), vec2(w, 36.0));
             let n = DIFFS.get(i).copied().unwrap_or("Au hasard");
-            let mut r = button_at(ui, b, n, if i == diff { Kind::On } else { Kind::Plain }, true);
+            let mut r = tier_button(ui, &mut self.deck, b, n, if i == diff { Kind::On } else { Kind::Plain }, i);
             r = r.on_hover_text(if i < 5 { "Donne vérifiée : elle peut être gagnée" } else { "Mélange quelconque : certaines donnes sont impossibles" });
             if r.clicked() {
                 diff = i;
@@ -659,73 +668,141 @@ impl App {
         bar_with(&p, Rect::from_min_size(pos2(x, r.top() + 97.0), vec2(iw, 6.0)), have, need);
         left_end = r.bottom();
 
-        // Carrière : cinq chapitres de vingt niveaux.
+        // Les niveaux : une difficulté à la fois, par pages de cinquante.
         let rx = if stack { a.left() } else { a.left() + lw + 16.0 };
         let y = if stack { left_end + 14.0 } else { y };
         let rw = a.right() - rx;
-        let next = self.p.next_level(m);
+        let (x, iw) = (rx + 18.0, rw - 36.0);
+        let per = pool::PER_CHAPTER;
+        let c = self.p.chapter[m as usize].min(4);
+        let tint = tier(c);
+        let next = self.p.next_in(m, c);
+        let open = self.p.open_until(m, c);
+        const PAGE: usize = 50;
+        let pages = per / PAGE;
+        let here = next % per / PAGE;
+        let page = self.page[m as usize].unwrap_or(here).min(pages - 1);
         let cols = if rw > 520.0 { 10 } else { 5 };
-        let cw = (rw - 36.0) / cols as f32;
-        let ch = (cw * 0.62).clamp(44.0, 58.0);
-        let rows = pool::PER_CHAPTER / cols;
-        let chap_h = 34.0 + rows as f32 * ch + 12.0;
-        let r = Rect::from_min_size(pos2(rx, y), vec2(rw, 58.0 + 5.0 * chap_h));
+        let cw = iw / cols as f32;
+        let rows = PAGE / cols;
+        let slim = rw < 520.0;
+        let tab_rows = if slim { 2 } else { 1 };
+        let head = 54.0 + tab_rows as f32 * 42.0 + 8.0 + 62.0 + 46.0;
+        let ch = if stack { (cw * 0.62).clamp(44.0, 58.0) } else { ((a.height() - head - 72.0) / rows as f32).clamp(44.0, 64.0) };
+        let r = Rect::from_min_size(pos2(rx, y), vec2(rw, head + rows as f32 * ch + 14.0));
         p.rect_filled(r, 14.0, panel());
-        p.text(r.min + vec2(18.0, 16.0), Align2::LEFT_TOP, "Les cent niveaux", serif(20.0), CREAM);
-        let s = format!("{} / 300", self.p.star_count(m));
+        let t = p.text(r.min + vec2(18.0, 16.0), Align2::LEFT_TOP, "Cinq mille niveaux", serif(20.0), CREAM);
+        let s = num(self.p.star_count(m) as i64);
         let sr = p.text(pos2(r.right() - 18.0, r.top() + 19.0), Align2::RIGHT_TOP, s, bold(15.0), CREAM);
         self.deck.icon(&p, pos2(sr.left() - 13.0, sr.center().y), 16.0, Icon::Star, GOLD);
-        let mut ry = r.top() + 52.0;
-        for c in 0..5 {
-            let (spec, _, _) = pool::career(m, c * pool::PER_CHAPTER);
-            let v = m.variant_name(spec.variant);
-            let name = if v.is_empty() { DIFFS[c].to_string() } else { format!("{} · {v}", DIFFS[c]) };
-            p.text(pos2(rx + 18.0, ry + 6.0), Align2::LEFT_TOP, name, bold(14.0), CREAM);
-            let done = (0..20).filter(|i| self.p.stars(m, c * 20 + i) & 1 == 1).count();
-            p.text(pos2(r.right() - 18.0, ry + 7.0), Align2::RIGHT_TOP, format!("{done} / 20"), txt(13.0), dim());
-            ry += 34.0;
-            for k in 0..pool::PER_CHAPTER {
-                let lvl = c * pool::PER_CHAPTER + k;
-                let cell = Rect::from_min_size(pos2(rx + 18.0 + (k % cols) as f32 * cw, ry + (k / cols) as f32 * ch), vec2(cw, ch)).shrink(3.0);
-                if !ui.is_rect_visible(cell) {
-                    continue;
-                }
-                let bits = self.p.stars(m, lvl);
-                let open = self.p.unlocked(m, lvl);
-                let cur = lvl == next;
-                let col = if cur { INK } else { CREAM };
-                if open {
-                    let resp = zone(ui, cell, &format!("Niveau {}", lvl + 1));
-                    let hot = resp.hovered();
-                    let fill = match (cur, hot) {
-                        (true, true) => hex(0xFFD77E),
-                        (true, false) => GOLD,
-                        (_, true) => Color32::from_white_alpha(52),
-                        _ => Color32::from_white_alpha(if bits > 0 { 32 } else { 18 }),
-                    };
-                    p.rect_filled(cell, 8.0, fill);
-                    p.text(pos2(cell.center().x, cell.center().y + 2.0), Align2::CENTER_BOTTOM, (lvl + 1).to_string(), bold(16.0), col);
-                    let off = if cur { Color32::from_black_alpha(60) } else { Color32::from_white_alpha(44) };
-                    stars(&mut self.deck, &p, pos2(cell.center().x, cell.bottom() - 10.0), 10.0, bits, if cur { INK } else { GOLD }, off);
-                    if self.p.saves.contains_key(&slot(m, &Source::Career { level: lvl })) {
-                        p.rect_stroke(cell, 8.0, Stroke::new(1.5, if cur { CREAM } else { GOLD }), StrokeKind::Outside);
-                    }
-                    let clicked = resp.clicked();
-                    resp.on_hover_ui(|ui| {
-                        let (mv, tm) = pool::career_par(m, lvl);
-                        ui.label(RichText::new(format!("Niveau {}", lvl + 1)).font(bold(15.0)));
-                        ui.label(format!("1re étoile : gagner\n2e étoile : {mv} coups au plus\n3e étoile : moins de {}", clock(tm)));
-                    });
-                    if clicked {
-                        self.start_level(m, lvl);
-                        return ly;
-                    }
-                } else {
-                    p.rect_filled(cell, 8.0, Color32::from_black_alpha(40));
-                    p.text(cell.center(), Align2::CENTER_CENTER, (lvl + 1).to_string(), txt(14.0), CREAM.gamma_multiply(0.42));
-                }
+        let v = m.variant_name(pool::chapter(m, c).0);
+        if !v.is_empty() {
+            text_in(&p, pos2(t.right() + 12.0, t.bottom() - 3.0), Align2::LEFT_BOTTOM, v, txt(14.0), dim(), sr.left() - t.right() - 46.0);
+        }
+
+        // Difficultés.
+        let mut ry = r.top() + 54.0;
+        let per_row = if slim { 3 } else { 5 };
+        for (i, name) in DIFFS.iter().enumerate() {
+            let n = if slim && i >= 3 { 2 } else { per_row };
+            let w = (iw - 6.0 * (n - 1) as f32) / n as f32;
+            let b = Rect::from_min_size(pos2(x + (i % per_row) as f32 * (w + 6.0), ry + (i / per_row) as f32 * 42.0), vec2(w, 36.0));
+            if tier_button(ui, &mut self.deck, b, name, if i == c { Kind::On } else { Kind::Plain }, i).clicked() && i != c {
+                self.p.chapter[m as usize] = i;
+                self.page[m as usize] = None;
+                self.touch();
+                return ly;
             }
-            ry += rows as f32 * ch + 12.0;
+        }
+        ry += tab_rows as f32 * 42.0 + 8.0;
+
+        // Les vingt pages d'un coup d'œil : colorées à mesure qu'on avance.
+        let done = self.p.done_in(m, c);
+        p.text(pos2(x, ry), Align2::LEFT_TOP, format!("{} sur {} gagnés", num(done as i64), num(per as i64)), txt(13.5), dim());
+        ry += 24.0;
+        let sw = iw / pages as f32;
+        for i in 0..pages {
+            let z = Rect::from_min_size(pos2(x + i as f32 * sw, ry), vec2(sw, 26.0));
+            let resp = zone(ui, z, &format!("Niveaux {} à {}", i * PAGE + 1, (i + 1) * PAGE));
+            let bar = Rect::from_center_size(z.center(), vec2(sw - 4.0, if i == page || resp.hovered() { 14.0 } else { 8.0 }));
+            let won = (0..PAGE).filter(|k| self.p.stars(m, c * per + i * PAGE + k) & 1 == 1).count();
+            p.rect_filled(bar, 4.0, Color32::from_white_alpha(if i == page { 64 } else { 26 }));
+            if won > 0 {
+                let w = (bar.width() * won as f32 / PAGE as f32).max(3.0);
+                p.rect_filled(Rect::from_min_size(bar.min, vec2(w, bar.height())), 4.0, tint);
+            }
+            if i == page {
+                p.rect_stroke(bar, 4.0, Stroke::new(1.5, CREAM), StrokeKind::Outside);
+            }
+            if resp.on_hover_text(format!("Niveaux {} à {} : {won} gagnés", i * PAGE + 1, (i + 1) * PAGE)).clicked() {
+                self.page[m as usize] = Some(i);
+            }
+        }
+        ry += 38.0;
+
+        // Page précédente, suivante, et retour au niveau en cours.
+        let side = 40.0;
+        for (i, on) in [(0usize, page > 0), (1, page + 1 < pages)] {
+            let b = Rect::from_min_size(pos2(x + i as f32 * (side + 6.0), ry), vec2(side, 34.0));
+            let hit = button_at(ui, b, "", Kind::Plain, on).on_hover_text(if i == 0 { "Page précédente" } else { "Page suivante" }).clicked();
+            let (o, d) = (b.center(), if i == 0 { 4.0 } else { -4.0 });
+            let line = Stroke::new(2.5, CREAM.gamma_multiply(if on { 1.0 } else { 0.35 }));
+            p.line(vec![o + vec2(d * 0.7, -7.0), o - vec2(d, 0.0), o + vec2(d * 0.7, 7.0)], line);
+            if hit && on {
+                self.page[m as usize] = Some(if i == 0 { page - 1 } else { page + 1 });
+            }
+        }
+        let label = format!("{} à {}", num((page * PAGE + 1) as i64), num(((page + 1) * PAGE) as i64));
+        let gw = 132.0;
+        text_in(&p, pos2(x + 2.0 * side + 20.0, ry + 17.0), Align2::LEFT_CENTER, &label, bold(15.0), CREAM, iw - 2.0 * side - 30.0 - gw);
+        let b = Rect::from_min_size(pos2(x + iw - gw, ry), vec2(gw, 34.0));
+        if tier_button(ui, &mut self.deck, b, &format!("Jouer le {}", num((next % per + 1) as i64)), Kind::Primary, c).clicked() {
+            self.start_level(m, next);
+            return ly;
+        }
+        ry += 46.0;
+
+        for k in 0..PAGE {
+            let lvl = c * per + page * PAGE + k;
+            let cell = Rect::from_min_size(pos2(x + (k % cols) as f32 * cw, ry + (k / cols) as f32 * ch), vec2(cw, ch)).shrink(3.0);
+            if !ui.is_rect_visible(cell) {
+                continue;
+            }
+            let shown = num((lvl % per + 1) as i64);
+            let bits = self.p.stars(m, lvl);
+            let cur = lvl == next;
+            let col = if cur { INK } else { CREAM };
+            if lvl <= open || bits > 0 {
+                let resp = zone(ui, cell, &format!("Niveau {shown}"));
+                let hot = resp.hovered();
+                let fill = match (cur, hot) {
+                    (true, true) => tint.lerp_to_gamma(Color32::WHITE, 0.25),
+                    (true, false) => tint,
+                    (_, true) => tint.gamma_multiply(0.42),
+                    _ if bits > 0 => tint.gamma_multiply(0.24),
+                    _ => Color32::from_white_alpha(18),
+                };
+                p.rect_filled(cell, 8.0, fill);
+                p.text(pos2(cell.center().x, cell.center().y + 2.0), Align2::CENTER_BOTTOM, &shown, bold(16.0), col);
+                let off = if cur { Color32::from_black_alpha(60) } else { Color32::from_white_alpha(44) };
+                stars(&mut self.deck, &p, pos2(cell.center().x, cell.bottom() - 10.0), 10.0, bits, if cur { INK } else { tint }, off);
+                if self.p.saves.contains_key(&slot(m, &Source::Career { level: lvl })) {
+                    p.rect_stroke(cell, 8.0, Stroke::new(1.5, if cur { CREAM } else { tint }), StrokeKind::Outside);
+                }
+                let clicked = resp.clicked();
+                resp.on_hover_ui(|ui| {
+                    let (mv, tm) = pool::career_par(m, lvl);
+                    ui.label(RichText::new(format!("Niveau {shown}")).font(bold(15.0)));
+                    ui.label(format!("1re étoile : gagner\n2e étoile : {mv} coups au plus\n3e étoile : moins de {}", clock(tm)));
+                });
+                if clicked {
+                    self.start_level(m, lvl);
+                    return ly;
+                }
+            } else {
+                p.rect_filled(cell, 8.0, Color32::from_black_alpha(40));
+                p.text(cell.center(), Align2::CENTER_CENTER, &shown, txt(14.0), CREAM.gamma_multiply(0.42));
+            }
         }
         left_end.max(r.bottom())
     }
@@ -801,13 +878,19 @@ impl App {
         let max = goals[3].0 as f32;
         bar(&p, track, got as f32 / max);
         p.text(pos2(track.left(), by - 9.0), Align2::LEFT_BOTTOM, format!("{} pièces sur {}", num(got as i64), num(goals[3].0 as i64)), bold(13.5), CREAM);
-        for (g, n) in goals {
+        for (i, (g, n)) in goals.into_iter().enumerate() {
             let x = track.left() + track.width() * g as f32 / max;
             let on = got >= g;
-            p.circle_filled(pos2(x, track.center().y), 6.5, if on { GOLD } else { hex(0x8b8790) });
+            let c = pos2(x, track.center().y);
+            if on {
+                self.deck.medal(&p, c, 17.0, i);
+            } else {
+                p.circle_filled(c, 6.5, hex(0x5d6a66));
+                p.circle_stroke(c, 6.5, Stroke::new(1.5, tier(i)));
+            }
             let al = if g as f32 == max { Align2::RIGHT_TOP } else { Align2::CENTER_TOP };
             let x = if g as f32 == max { x + 6.0 } else { x.max(track.left() + 20.0) };
-            p.text(pos2(x, by + 13.0), al, n, if on { bold(12.0) } else { txt(12.0) }, if on { GOLD } else { dim() });
+            p.text(pos2(x, by + 13.0), al, n, if on { bold(12.0) } else { txt(12.0) }, if on { tier(i) } else { dim() });
         }
 
         // Les cinq défis de la date choisie.
@@ -839,7 +922,8 @@ impl App {
             let v = if v.is_empty() { String::new() } else { format!(" · {v}") };
             let sub = format!("{}{v} · {} pièces", DIFFS[diff], COINS[diff]);
             let nr = p.text(pos2(x, row.center().y - 2.0), Align2::LEFT_BOTTOM, m.name(), bold(16.0), CREAM);
-            text_in(&p, pos2(nr.right() + 10.0, nr.bottom() - 1.0), Align2::LEFT_BOTTOM, &sub, txt(13.0), dim(), tw - nr.width() - 10.0);
+            self.deck.medal(&p, pos2(nr.right() + 18.0, nr.center().y), 16.0, diff);
+            text_in(&p, pos2(nr.right() + 30.0, nr.bottom() - 1.0), Align2::LEFT_BOTTOM, &sub, txt(13.0), dim(), tw - nr.width() - 30.0);
             text_in(&p, pos2(x, row.center().y + 2.0), Align2::LEFT_TOP, &goal_text(m, goal), txt(14.0), CREAM, tw);
             let b = Rect::from_center_size(pos2(row.right() - 14.0 - bw / 2.0, row.center().y), vec2(bw, 38.0));
             let key = slot(m, &Source::Daily { date: iso(day), diff });
@@ -895,11 +979,12 @@ impl App {
             let l = level_of(self.p.xp_mode[i]).0;
             text_in(&p, t.min + vec2(14.0, 36.0), Align2::LEFT_TOP, &format!("{l} · {}", title(l)), bold(13.5), GOLD, tw - 28.0);
             let n = self.p.levels_done(m);
-            text_in(&p, t.min + vec2(14.0, 57.0), Align2::LEFT_TOP, &format!("{n} / 100 niveaux"), txt(13.5), dim(), tw - 28.0);
-            bar(&p, Rect::from_min_size(t.min + vec2(14.0, 80.0), vec2(tw - 28.0, 5.0)), n as f32 / 100.0);
+            text_in(&p, t.min + vec2(14.0, 57.0), Align2::LEFT_TOP, &format!("{} / {} niveaux", num(n as i64), num(pool::LEVELS as i64)), txt(13.5), dim(), tw - 28.0);
+            bar(&p, Rect::from_min_size(t.min + vec2(14.0, 80.0), vec2(tw - 28.0, 5.0)), n as f32 / pool::LEVELS as f32);
             let next = self.p.next_level(m);
             let b = Rect::from_min_size(t.min + vec2(12.0, 98.0), vec2(tw - 24.0, 36.0));
-            if button_at(ui, b, &format!("Niveau {}", next + 1), Kind::Plain, true).clicked() {
+            let c = next / pool::PER_CHAPTER;
+            if tier_button(ui, &mut self.deck, b, &format!("{} {}", DIFFS[c], num((next % pool::PER_CHAPTER + 1) as i64)), Kind::Plain, c).clicked() {
                 self.start_level(m, next);
                 return y;
             }
@@ -997,9 +1082,10 @@ impl App {
         }
         for (i, (n, w)) in self.p.modes[self.stat_mode].by_diff.iter().enumerate() {
             let ry = r.top() + 72.0 + down + i as f32 * 30.0;
-            p.text(pos2(r.left() + 20.0, ry), Align2::LEFT_CENTER, DIFFS.get(i).copied().unwrap_or("Au hasard"), txt(14.0), CREAM);
-            let b = Rect::from_min_max(pos2(r.left() + 100.0, ry - 5.0), pos2(r.right() - if slim { 148.0 } else { 190.0 }, ry + 5.0));
-            bar(&p, b, if *n > 0 { *w as f32 / *n as f32 } else { 0.0 });
+            self.deck.medal(&p, pos2(r.left() + 28.0, ry), 17.0, i);
+            p.text(pos2(r.left() + 43.0, ry), Align2::LEFT_CENTER, DIFFS.get(i).copied().unwrap_or("Au hasard"), txt(14.0), CREAM);
+            let b = Rect::from_min_max(pos2(r.left() + 118.0, ry - 5.0), pos2(r.right() - if slim { 148.0 } else { 190.0 }, ry + 5.0));
+            bar_in(&p, b, if *n > 0 { *w as f32 / *n as f32 } else { 0.0 }, tier(i));
             let s = if *n > 0 { format!("{} sur {}", num(*w as i64), plural(*n, "partie", "parties")) } else { "pas encore jouée".into() };
             p.text(pos2(r.right() - 20.0, ry), Align2::RIGHT_CENTER, s, txt(13.5), dim());
         }
@@ -1026,7 +1112,9 @@ impl App {
             p.text(pos2(x + 28.0, ry), Align2::LEFT_CENTER, g.mode.name(), bold(14.0), CREAM);
             let end = format!("{}  ·  {}", plural(g.moves, "coup", "coups"), clock(g.secs));
             let e = p.text(pos2(r.right() - 20.0, ry), Align2::RIGHT_CENTER, end, txt(13.5), dim());
-            text_in(&p, pos2(x + 100.0, ry), Align2::LEFT_CENTER, &g.what, txt(13.5), dim(), e.left() - x - 112.0);
+            let diff = DIFFS.iter().position(|d| g.what.contains(d)).unwrap_or(DIFFS.len());
+            self.deck.medal(&p, pos2(x + 107.0, ry), 14.0, diff);
+            text_in(&p, pos2(x + 119.0, ry), Align2::LEFT_CENTER, &g.what, txt(13.5), dim(), e.left() - x - 131.0);
         }
         r.bottom()
     }

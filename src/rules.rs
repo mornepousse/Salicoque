@@ -30,6 +30,10 @@ impl Mode {
             _ => &[1],
         }
     }
+    /// Variante proposée d'abord : trois cartes piochées au Klondike.
+    pub fn usual(self) -> u8 {
+        if self == Mode::Klondike { 3 } else { 1 }
+    }
     pub fn variant_name(self, v: u8) -> &'static str {
         match (self, v) {
             (Mode::Klondike, 1) => "1 carte",

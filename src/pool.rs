@@ -51,30 +51,36 @@ pub fn pick(mode: Mode, variant: u8, diff: usize, rng: &mut Rng) -> (Spec, Entry
     (Spec { mode, variant, seed: e.seed, sym: rng.below(8) as u8 }, e)
 }
 
-pub const LEVELS: usize = 100;
-pub const PER_CHAPTER: usize = 20;
+/// Niveaux par difficulté, et par jeu.
+pub const PER_CHAPTER: usize = 1000;
+pub const LEVELS: usize = PER_CHAPTER * DIFFS.len();
+/// Une ligne par niveau, jeu par jeu : graine, puis coups et habillage.
+static NIVEAUX: &[u8] = include_bytes!("../assets/niveaux.bin");
 
-/// Niveau de carrière `n` (0 à 99) d'un jeu : toujours la même donne.
-pub fn career(mode: Mode, n: usize) -> (Spec, Entry, usize) {
-    let ch = n / PER_CHAPTER;
-    let (variant, diff) = match mode {
-        Mode::Klondike => [(1, 0), (1, 2), (3, 1), (3, 2), (3, 4)][ch],
+/// Variante et rang de difficulté (dans cette variante) d'un chapitre.
+pub fn chapter(mode: Mode, ch: usize) -> (u8, usize) {
+    match mode {
+        // Trois cartes piochées partout : c'est la règle normale.
+        Mode::Klondike => (3, ch),
         Mode::Spider => [(1, 0), (1, 3), (2, 1), (2, 3), (4, 2)][ch],
         _ => (1, ch),
-    };
-    let b = band(mode, variant, diff);
-    let mut rng = Rng(mix(n as u64 * 31 + mode as u64 * 7919 + 5));
-    // La difficulté monte aussi à l'intérieur du chapitre.
-    let k = n % PER_CHAPTER;
-    let i = (b.len() * k + rng.below(b.len())) / PER_CHAPTER;
-    let e = b[i.min(b.len() - 1)];
-    (Spec { mode, variant, seed: e.seed, sym: rng.below(8) as u8 }, e, ch)
+    }
+}
+
+/// Niveau `n` (0 à 4 999) d'un jeu : toujours la même donne, longueur d'une
+/// solution connue, et difficulté.
+pub fn career(mode: Mode, n: usize) -> (Spec, u32, usize) {
+    let o = (mode as usize * LEVELS + n) * 6;
+    let seed = u32::from_le_bytes(NIVEAUX[o..o + 4].try_into().unwrap());
+    let w = u16::from_le_bytes(NIVEAUX[o + 4..o + 6].try_into().unwrap());
+    let ch = n / PER_CHAPTER;
+    (Spec { mode, variant: chapter(mode, ch).0, seed, sym: (w >> 13) as u8 }, (w & 0x1FFF) as u32, ch)
 }
 
 /// Coups et secondes à ne pas dépasser pour les deux étoiles bonus.
 pub fn career_par(mode: Mode, n: usize) -> (u32, u32) {
-    let (_, e, ch) = career(mode, n);
-    let moves = (e.moves as f32 * 1.25) as u32 / 5 * 5 + 10;
+    let (_, moves, ch) = career(mode, n);
+    let moves = (moves as f32 * 1.25) as u32 / 5 * 5 + 10;
     let base = [360, 600, 420, 210, 180][mode as usize];
     (moves, base + base * ch as u32 / 4)
 }

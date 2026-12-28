@@ -4,6 +4,7 @@ use crate::pool;
 use crate::rules::*;
 use crate::session::*;
 use crate::store;
+use crate::ui::num;
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -49,7 +50,7 @@ impl Default for Settings {
             four: false,
             show_time: true,
             animations: true,
-            last: [(1, 0); 5],
+            last: MODES.map(|m| (m.usual(), 0)),
         }
     }
 }
@@ -57,13 +58,19 @@ impl Default for Settings {
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
-    /// Version du barème d'expérience (1 : celui du jeu Windows).
+    /// Version de la sauvegarde (1 : expérience du jeu Windows, 2 : cinq mille
+    /// niveaux par jeu).
     pub scale: u32,
     pub xp: u64,
     /// Expérience propre à chaque jeu.
     pub xp_mode: [u64; 5],
     pub modes: [ModeStats; 5],
-    /// Étoiles par niveau, une liste par jeu.
+    /// Étoiles par niveau : jeu, puis difficulté, puis niveau.
+    pub levels: [[Vec<u8>; 5]; 5],
+    /// Difficulté du dernier niveau joué, par jeu.
+    pub chapter: [usize; 5],
+    /// Étoiles des versions à cent niveaux ; vide une fois reprises.
+    #[serde(skip_serializing_if = "no_stars")]
     pub career: [Vec<u8>; 5],
     /// Date → défis réussis (un bit par jeu).
     pub daily: BTreeMap<String, u8>,
@@ -87,6 +94,11 @@ pub struct Past {
     pub secs: u32,
 }
 const LOG_MAX: usize = 200;
+const VERSION: u32 = 2;
+
+fn no_stars(v: &[Vec<u8>; 5]) -> bool {
+    v.iter().all(Vec::is_empty)
+}
 
 /// « Niveau 12 · Facile », « Défi du 3 mars · Expert », « Moyen · 1 carte ».
 pub fn label(spec: Spec, source: &Source) -> String {
@@ -96,7 +108,7 @@ pub fn label(spec: Spec, source: &Source) -> String {
             "" => name(*diff).to_string(),
             v => format!("{} · {v}", name(*diff)),
         },
-        Source::Career { level } => format!("Niveau {} · {}", level + 1, name(level / pool::PER_CHAPTER)),
+        Source::Career { level } => format!("Niveau {} · {}", num((level % pool::PER_CHAPTER + 1) as i64), name(level / pool::PER_CHAPTER)),
         Source::Daily { date, diff } => {
             let d = NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap_or_default();
             format!("Défi du {} {} · {}", d.day(), MONTHS[d.month0() as usize], name(*diff))
@@ -134,9 +146,13 @@ impl Profile {
                     let _ = store::write("profil-ancien-bareme", &b);
                     p.rescale();
                 }
+                if p.scale < 2 {
+                    let _ = store::write("profil-cent-niveaux", &b);
+                    p.regroup();
+                }
                 p
             }
-            None => Profile { scale: 1, ..Default::default() },
+            None => Profile { scale: VERSION, ..Default::default() },
         }
     }
 
@@ -153,6 +169,31 @@ impl Profile {
         let won = self.won().max(1) as u64;
         self.xp_mode = std::array::from_fn(|i| self.xp * self.modes[i].won as u64 / won);
         self.scale = 1;
+    }
+
+    /// Passe de cent niveaux par jeu à mille par difficulté : les vingt
+    /// niveaux de chaque chapitre deviennent les vingt premiers.
+    pub fn regroup(&mut self) {
+        const OLD: usize = 20;
+        for (m, stars) in std::mem::take(&mut self.career).into_iter().enumerate() {
+            self.chapter[m] = (stars.len().saturating_sub(1) / OLD).min(4);
+            for (c, part) in stars.chunks(OLD).take(5).enumerate() {
+                self.levels[m][c] = part.to_vec();
+            }
+        }
+        for (key, mut s) in std::mem::take(&mut self.saves) {
+            let key = match &mut s.source {
+                Source::Career { level } => {
+                    *level = (*level / OLD).min(4) * pool::PER_CHAPTER + *level % OLD;
+                    slot(s.spec.mode, &s.source)
+                }
+                _ => key,
+            };
+            self.saves.insert(key, s);
+        }
+        // Au Klondike, on pioche désormais trois cartes, sauf choix contraire.
+        self.settings.last[Mode::Klondike as usize].0 = Mode::Klondike.usual();
+        self.scale = 2;
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -172,20 +213,35 @@ impl Profile {
     }
 
     pub fn stars(&self, mode: Mode, level: usize) -> u8 {
-        self.career[mode as usize].get(level).copied().unwrap_or(0)
+        let (c, k) = (level / pool::PER_CHAPTER, level % pool::PER_CHAPTER);
+        self.levels[mode as usize][c].get(k).copied().unwrap_or(0)
+    }
+    /// Niveaux gagnés dans une difficulté.
+    pub fn done_in(&self, mode: Mode, ch: usize) -> usize {
+        self.levels[mode as usize][ch].iter().filter(|s| **s & 1 != 0).count()
     }
     pub fn levels_done(&self, mode: Mode) -> usize {
-        self.career[mode as usize].iter().filter(|s| **s & 1 != 0).count()
+        (0..5).map(|c| self.done_in(mode, c)).sum()
     }
     pub fn star_count(&self, mode: Mode) -> u32 {
-        self.career[mode as usize].iter().map(|s| s.count_ones()).sum()
+        self.levels[mode as usize].iter().flatten().map(|s| s.count_ones()).sum()
     }
-    /// On peut laisser deux niveaux en attente avant d'être arrêté.
-    pub fn unlocked(&self, mode: Mode, level: usize) -> bool {
-        (0..level).filter(|&l| self.stars(mode, l) & 1 == 0).count() < 3
+    /// Premiers niveaux pas encore gagnés d'une difficulté.
+    fn waiting(&self, mode: Mode, ch: usize) -> impl Iterator<Item = usize> {
+        let from = ch * pool::PER_CHAPTER;
+        (from..from + pool::PER_CHAPTER).filter(move |&l| self.stars(mode, l) & 1 == 0)
     }
+    /// Dernier niveau ouvert d'une difficulté : on peut en laisser deux en
+    /// attente avant d'être arrêté.
+    pub fn open_until(&self, mode: Mode, ch: usize) -> usize {
+        self.waiting(mode, ch).nth(2).unwrap_or((ch + 1) * pool::PER_CHAPTER - 1)
+    }
+    pub fn next_in(&self, mode: Mode, ch: usize) -> usize {
+        self.waiting(mode, ch).next().unwrap_or((ch + 1) * pool::PER_CHAPTER - 1)
+    }
+    /// Niveau proposé : la suite de la dernière difficulté jouée.
     pub fn next_level(&self, mode: Mode) -> usize {
-        (0..pool::LEVELS).find(|&l| self.stars(mode, l) & 1 == 0).unwrap_or(pool::LEVELS - 1)
+        self.next_in(mode, self.chapter[mode as usize].min(4))
     }
 
     pub fn daily_done(&self, date: &str, mode: Mode) -> bool {
@@ -219,7 +275,7 @@ impl Profile {
         n
     }
 
-    fn diff_of(source: &Source) -> usize {
+    pub fn diff_of(source: &Source) -> usize {
         match source {
             Source::Free { diff } | Source::Daily { diff, .. } => *diff,
             Source::Career { level } => level / pool::PER_CHAPTER,
@@ -323,12 +379,13 @@ impl Profile {
         match &g.s.source {
             Source::Career { level } => {
                 r.stars = g.stars();
-                let v = &mut self.career[mode as usize];
-                if v.len() <= *level {
-                    v.resize(level + 1, 0);
+                let k = level % pool::PER_CHAPTER;
+                let v = &mut self.levels[mode as usize][level / pool::PER_CHAPTER];
+                if v.len() <= k {
+                    v.resize(k + 1, 0);
                 }
-                let new = (r.stars & !v[*level]).count_ones();
-                v[*level] |= r.stars;
+                let new = (r.stars & !v[k]).count_ones();
+                v[k] |= r.stars;
                 xp = if new > 0 { xp + 100.0 * new as f32 } else { xp * 0.4 };
             }
             Source::Daily { date, .. } => {
@@ -404,6 +461,8 @@ pub fn awards(p: &Profile) -> Vec<Award> {
     let won = p.won();
     let w = |m: Mode| p.modes[m as usize].won;
     let stars: u32 = MODES.iter().map(|&m| p.star_count(m)).sum();
+    let done = MODES.map(|m| p.levels_done(m) as u32);
+    let (levels, most) = (done.iter().sum::<u32>(), done.into_iter().max().unwrap_or(0));
     let daily: u32 = p.daily.values().map(|b| b.count_ones()).sum();
     let full_days = p.daily.values().filter(|b| b.count_ones() == 5).count() as u32;
     let hard = |d: usize| p.modes.iter().map(|m| m.by_diff[d].1).sum::<u32>();
@@ -411,7 +470,7 @@ pub fn awards(p: &Profile) -> Vec<Award> {
     let chapter = |c: usize| {
         MODES
             .iter()
-            .any(|&m| (c * pool::PER_CHAPTER..(c + 1) * pool::PER_CHAPTER).all(|l| p.stars(m, l) & 1 == 1)) as u32
+            .any(|&m| (0..20).all(|k| p.stars(m, c * pool::PER_CHAPTER + k) & 1 == 1)) as u32
     };
     let quick = |m: Mode, s: u32| p.modes[m as usize].best_time.is_some_and(|t| t <= s) as u32;
     vec![
@@ -435,8 +494,11 @@ pub fn awards(p: &Profile) -> Vec<Award> {
         a("Rendez-vous", "Réussir 10 défis du jour", daily, 10),
         a("Fidèle au poste", "Réussir 150 défis du jour", daily, 150),
         a("Journée parfaite", "Réussir les cinq défis d'une même date", full_days, 1),
-        a("Premier chapitre", "Finir les 20 niveaux Facile d'un jeu", chapter(0), 1),
-        a("Dernier chapitre", "Finir les 20 niveaux Maître d'un jeu", chapter(4), 1),
+        a("Premier chapitre", "Finir les 20 premiers niveaux Facile d'un jeu", chapter(0), 1),
+        a("Dernier chapitre", "Finir les 20 premiers niveaux Maître d'un jeu", chapter(4), 1),
+        a("Au long cours", "Gagner 100 niveaux", levels, 100),
+        a("Tour du monde", "Gagner 1 000 niveaux", levels, 1000),
+        a("Marathonien", "Gagner 1 000 niveaux dans un seul jeu", most, 1000),
         a("Ciel étoilé", "Gagner 100 étoiles de carrière", stars, 100),
         a("Voie lactée", "Gagner 750 étoiles de carrière", stars, 750),
     ]
@@ -466,8 +528,7 @@ pub fn daily(date: NaiveDate, mode: Mode) -> (Spec, usize, Goal) {
     let diff = daily_diff(date, mode);
     let rare = rng.below(4) == 0;
     let variant = match (mode, diff) {
-        (Mode::Klondike, 1) if rare => 3,
-        (Mode::Klondike, d) => [1, 1, 3, 3][d],
+        (Mode::Klondike, _) => 3,
         (Mode::Spider, 1) if rare => 2,
         (Mode::Spider, 3) if rare => 4,
         (Mode::Spider, d) => [1, 1, 2, 2][d],

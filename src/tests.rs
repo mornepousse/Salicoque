@@ -113,7 +113,7 @@ fn winnable(m: Mode) {
         }
         assert_eq!(g.outcome, Some(Outcome::Won), "{what} {goal:?}");
     };
-    for l in (0..pool::LEVELS).step_by(4) {
+    for l in (0..pool::LEVELS).step_by(101) {
         check(pool::career(m, l).0, Goal::WinMoves(pool::career_par(m, l).0), format!("{m:?} niveau {l}"));
     }
     let d0 = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
@@ -774,4 +774,133 @@ fn annuler_comme_windows() {
     assert!(g.play(m));
     assert_eq!((g.st.streak, g.st.score), (1, 200));
     same(&g);
+}
+
+/// Vingt-cinq mille niveaux : aucune donne en double, trois cartes au Klondike.
+#[test]
+fn niveaux_tous_differents() {
+    assert_eq!(pool::LEVELS, 5000);
+    for m in MODES {
+        let mut seen = std::collections::HashSet::new();
+        for l in 0..pool::LEVELS {
+            let (spec, moves, ch) = pool::career(m, l);
+            assert!(seen.insert((spec.variant, spec.seed)), "{m:?} niveau {l} en double");
+            assert!(moves > 15 && ch == l / 1000 && spec.sym < 8);
+            assert!(m != Mode::Klondike || spec.variant == 3);
+        }
+    }
+}
+
+/// Les étoiles et les parties en cours des versions à cent niveaux sont
+/// reprises, sur les mêmes donnes.
+#[test]
+fn reprise_des_cent_niveaux() {
+    let mut p = Profile { scale: 1, ..Default::default() };
+    p.settings.last[0] = (1, 3);
+    p.career[1] = vec![7; 23];
+    p.career[1][21] = 0;
+    let spec = Spec { mode: Mode::Spider, variant: 1, seed: 3, sym: 0 };
+    let s = Session::new(spec, Source::Career { level: 21 }, Goal::Win).s;
+    p.saves.insert(slot(Mode::Spider, &s.source), s);
+    p.regroup();
+    assert_eq!((p.scale, p.settings.last[0]), (2, (3, 3)));
+    assert_eq!((p.done_in(Mode::Spider, 0), p.done_in(Mode::Spider, 1), p.star_count(Mode::Spider)), (20, 2, 66));
+    assert_eq!((p.next_in(Mode::Spider, 0), p.next_level(Mode::Spider)), (20, 1001));
+    assert_eq!(p.open_until(Mode::Spider, 1), 1004);
+    assert!(p.saves.contains_key("carriere-Spider-1001"));
+    let back: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!((back.star_count(Mode::Spider), back.saves.len()), (66, 1));
+    // Donnes des vingt premiers niveaux, relevées sur la version 1.0.3.
+    for (m, l, seed) in ANCIENS {
+        let new = l / 20 * 1000 + l % 20;
+        assert_eq!(pool::career(m, new).0.seed, seed, "{m:?} {l}");
+    }
+}
+const ANCIENS: [(Mode, usize, u32); 40] = [
+    (Mode::Spider, 0, 1333),
+    (Mode::Spider, 7, 577),
+    (Mode::Spider, 19, 594),
+    (Mode::Spider, 20, 355),
+    (Mode::Spider, 38, 1298),
+    (Mode::Spider, 45, 2994),
+    (Mode::Spider, 59, 865),
+    (Mode::Spider, 63, 1213),
+    (Mode::Spider, 81, 7264),
+    (Mode::Spider, 99, 7154),
+    (Mode::FreeCell, 0, 1035),
+    (Mode::FreeCell, 7, 960),
+    (Mode::FreeCell, 19, 980),
+    (Mode::FreeCell, 20, 479),
+    (Mode::FreeCell, 38, 1135),
+    (Mode::FreeCell, 45, 1694),
+    (Mode::FreeCell, 59, 402),
+    (Mode::FreeCell, 63, 68),
+    (Mode::FreeCell, 81, 990),
+    (Mode::FreeCell, 99, 1515),
+    (Mode::Pyramid, 0, 4191),
+    (Mode::Pyramid, 7, 2655),
+    (Mode::Pyramid, 19, 2163),
+    (Mode::Pyramid, 20, 24),
+    (Mode::Pyramid, 38, 1458),
+    (Mode::Pyramid, 45, 979),
+    (Mode::Pyramid, 59, 3913),
+    (Mode::Pyramid, 63, 1290),
+    (Mode::Pyramid, 81, 4350),
+    (Mode::Pyramid, 99, 2049),
+    (Mode::TriPeaks, 0, 1762),
+    (Mode::TriPeaks, 7, 2113),
+    (Mode::TriPeaks, 19, 360),
+    (Mode::TriPeaks, 20, 801),
+    (Mode::TriPeaks, 38, 1185),
+    (Mode::TriPeaks, 45, 605),
+    (Mode::TriPeaks, 59, 198),
+    (Mode::TriPeaks, 63, 1211),
+    (Mode::TriPeaks, 81, 1660),
+    (Mode::TriPeaks, 99, 1792),
+];
+
+/// La page des niveaux : la dernière page s'affiche, et le bouton doré lance
+/// le niveau en cours de la difficulté choisie.
+#[test]
+fn page_des_niveaux() {
+    for size in [vec2(392.0, 700.0), vec2(1240.0, 1000.0)] {
+        let mut b = Bench::new();
+        b.size = size;
+        b.app.p.levels[0][2] = vec![1; 7];
+        b.app.p.chapter[0] = 2;
+        b.app.screen = Screen::Mode(Mode::Klondike);
+        b.app.page[0] = Some(19);
+        b.wait(0.2);
+        for _ in 0..40 {
+            b.frame(vec![Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(0.0, -60.0),
+                modifiers: Modifiers::NONE,
+                phase: TouchPhase::Move,
+                source: MouseWheelSource::Unknown,
+            }]);
+            b.go(size.to_pos2() * 0.5);
+        }
+        b.wait(0.5);
+        assert!(b.texts.iter().any(|t| t.0.replace(|c: char| !c.is_ascii_digit(), "") == "1000"), "{size:?}");
+        let r = (0..40).find_map(|_| {
+            let r = b.texts.iter().find(|t| t.0 == "Jouer le 8" && t.1.top() > 100.0).map(|t| t.1);
+            if r.is_none() {
+                b.frame(vec![Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(0.0, 40.0),
+                    modifiers: Modifiers::NONE,
+                    phase: TouchPhase::Move,
+                    source: MouseWheelSource::Unknown,
+                }]);
+                b.wait(0.2);
+            }
+            r
+        });
+        b.wait(0.4);
+        let r = b.texts.iter().find(|t| t.0 == "Jouer le 8").map(|t| t.1).or(r).unwrap();
+        b.click(r.center());
+        let g = b.app.game.as_ref().expect("niveau non lancé");
+        assert!(matches!(g.s.source, Source::Career { level: 2007 }) && g.s.spec.variant == 3);
+    }
 }

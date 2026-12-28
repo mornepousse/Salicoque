@@ -8,6 +8,14 @@ pub const CREAM: Color32 = Color32::from_rgb(0xF8, 0xF3, 0xE6);
 pub const GOLD: Color32 = Color32::from_rgb(0xF2, 0xC1, 0x5A);
 pub const INK: Color32 = Color32::from_rgb(0x23, 0x20, 0x2B);
 
+/// Teintes des cinq difficultés : bronze, argent, or, diamant, améthyste.
+pub const TIERS: [u32; 5] = [0xDB9560, 0xCBD5DF, 0xF2C15A, 0x83E2F4, 0xC39BFF];
+
+/// Teinte d'une difficulté ; blanc cassé pour « Au hasard ».
+pub fn tier(diff: usize) -> Color32 {
+    TIERS.get(diff).map_or(CREAM, |&c| hex(c))
+}
+
 pub fn dim() -> Color32 {
     CREAM.gamma_multiply(0.72)
 }
@@ -80,6 +88,7 @@ pub enum Tex {
     Back(u8),
     Suit(u8),
     Icon(Icon),
+    Medal(u8),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
@@ -133,6 +142,7 @@ impl Deck {
                         k.pm
                     }
                     Tex::Icon(i) => icon(i, px),
+                    Tex::Medal(i) => medal(i, px),
                 };
                 let img = ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
                 ctx.load_texture("dessin", img, TextureOptions::LINEAR)
@@ -164,6 +174,13 @@ impl Deck {
     pub fn icon(&mut self, p: &Painter, center: Pos2, size: f32, i: Icon, col: Color32) {
         let id = self.get(p.ctx(), Tex::Icon(i), size);
         p.image(id, Rect::from_center_size(center, Vec2::splat(size)), uv(), col);
+    }
+    /// Médaille d'une difficulté ; rien pour « Au hasard ».
+    pub fn medal(&mut self, p: &Painter, center: Pos2, size: f32, diff: usize) {
+        if diff < TIERS.len() {
+            let id = self.get(p.ctx(), Tex::Medal(diff as u8), size);
+            p.image(id, Rect::from_center_size(center, Vec2::splat(size)), uv(), Color32::WHITE);
+        }
     }
 }
 
@@ -204,6 +221,56 @@ fn icon(i: Icon, px: u32) -> tiny_skia::Pixmap {
     k.pm
 }
 
+/// Pièce frappée d'une étoile pour les trois métaux, pierre taillée ensuite :
+/// la forme aide autant que la couleur.
+fn medal(i: u8, px: u32) -> tiny_skia::Pixmap {
+    let mut k = art::Canvas::new(px, px, px as f32 / 24.0);
+    // Contour, ombre et reflet de chaque matière.
+    let (edge, low, high) = [
+        (0x6E3A17, 0xB06A38, 0xF6C79C),
+        (0x55616D, 0x9BA8B5, 0xFFFFFF),
+        (0x80540F, 0xCB912A, 0xFFE9AE),
+        (0x14606F, 0x3FB4CC, 0xE4FBFF),
+        (0x46218A, 0x8A5BDB, 0xEBDDFF),
+    ][i as usize];
+    let main = TIERS[i as usize];
+    match i {
+        0..=2 => {
+            k.circle(12.0, 12.0, 11.4, edge);
+            k.circle(12.0, 12.0, 10.0, high);
+            k.circle(12.4, 12.6, 9.4, low);
+            k.circle(12.0, 12.0, 7.9, main);
+            let mut d = String::new();
+            for j in 0..10 {
+                let (s, c) = (j as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2).sin_cos();
+                let r = if j % 2 == 0 { 6.2 } else { 2.8 };
+                d += &format!("{}{} {} ", if j == 0 { "M" } else { "L" }, 12.0 + c * r, 12.4 + s * r);
+            }
+            k.d(&(d + "Z"), edge);
+        }
+        3 => {
+            let out = "M6.4 3.2 L17.6 3.2 L22.6 9.6 L12 21.8 L1.4 9.6 Z";
+            k.d(out, main);
+            k.d("M6.4 3.2 L12 3.2 L8 9.6 L1.4 9.6 Z", high);
+            k.d("M17.6 3.2 L22.6 9.6 L16 9.6 Z", low);
+            k.d("M16 9.6 L22.6 9.6 L12 21.8 Z", low);
+            k.d("M1.4 9.6 L8 9.6 L12 21.8 Z", 0xB9F1FB);
+            k.dl(out, edge, 1.3);
+        }
+        _ => {
+            let out = "M12 1.4 L20.8 6.8 L20.8 17.2 L12 22.6 L3.2 17.2 L3.2 6.8 Z";
+            k.d(out, low);
+            k.d("M12 1.4 L12 7 L7.6 9.6 L3.2 6.8 Z", high);
+            k.d("M3.2 6.8 L7.6 9.6 L7.6 14.4 L3.2 17.2 Z", 0xD9C0FF);
+            k.d("M12 1.4 L20.8 6.8 L16.4 9.6 L12 7 Z", 0xD0B0FF);
+            k.d("M12 7 L16.4 9.6 L16.4 14.4 L12 17 L7.6 14.4 L7.6 9.6 Z", main);
+            k.d("M20.8 17.2 L12 22.6 L12 17 L16.4 14.4 Z", 0x6C3DBF);
+            k.dl(out, edge, 1.3);
+        }
+    }
+    k.pm
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Primary,
@@ -234,6 +301,18 @@ pub fn wrapped(p: &Painter, pos: Pos2, s: &str, f: FontId, c: Color32, w: f32) -
 }
 
 pub fn button_at(ui: &Ui, rect: Rect, label: &str, kind: Kind, on: bool) -> Response {
+    button(ui, rect, label, kind, on, None).0
+}
+
+/// Bouton aux couleurs d'une difficulté, avec sa médaille devant le nom.
+pub fn tier_button(ui: &Ui, d: &mut Deck, rect: Rect, label: &str, kind: Kind, diff: usize) -> Response {
+    let (r, t) = button(ui, rect, label, kind, true, Some(diff));
+    d.medal(ui.painter(), pos2(t.left() - 5.0 - MEDAL / 2.0, t.center().y), MEDAL, diff);
+    r
+}
+const MEDAL: f32 = 17.0;
+
+fn button(ui: &Ui, rect: Rect, label: &str, kind: Kind, on: bool, diff: Option<usize>) -> (Response, Rect) {
     let sense = if on { Sense::click() } else { Sense::hover() };
     let r = ui.interact(rect, ui.scope_id().with(("bouton", label, rect.min.x as i32, rect.min.y as i32)), sense);
     r.widget_info(|| WidgetInfo::labeled(Role::Button, on, label));
@@ -241,7 +320,11 @@ pub fn button_at(ui: &Ui, rect: Rect, label: &str, kind: Kind, on: bool) -> Resp
     let hot = on && r.hovered();
     let down = on && r.is_pointer_button_down_on();
     let (fill, col) = match kind {
-        Kind::Primary | Kind::On => (if hot { hex(0xFFD77E) } else { GOLD }, INK),
+        Kind::Primary | Kind::On => {
+            let c = diff.map_or(GOLD, tier);
+            (if hot { c.lerp_to_gamma(Color32::WHITE, 0.25) } else { c }, INK)
+        }
+        Kind::Plain if diff.is_some_and(|d| d < TIERS.len()) => (tier(diff.unwrap()).gamma_multiply(if hot { 0.34 } else { 0.18 }), CREAM),
         Kind::Plain => (Color32::from_white_alpha(if hot { 46 } else { 24 }), CREAM),
         Kind::Quiet => (if hot { Color32::from_white_alpha(26) } else { Color32::TRANSPARENT }, CREAM),
     };
@@ -252,8 +335,9 @@ pub fn button_at(ui: &Ui, rect: Rect, label: &str, kind: Kind, on: bool) -> Resp
         p.rect_stroke(rr.expand(2.0), 10.0, Stroke::new(2.0, CREAM), StrokeKind::Outside);
     }
     let size = (rect.height() * 0.44).clamp(12.0, 17.0).min(rect.width() * 0.24).max(11.0);
-    text_in(p, rr.center(), Align2::CENTER_CENTER, label, bold(size), col.gamma_multiply(a), rect.width() - 10.0);
-    if hot { r.on_hover_cursor(CursorIcon::PointingHand) } else { r }
+    let lead = if diff.is_some_and(|d| d < TIERS.len()) { MEDAL + 5.0 } else { 0.0 };
+    let t = text_in(p, rr.center() + vec2(lead / 2.0, 0.0), Align2::CENTER_CENTER, label, bold(size), col.gamma_multiply(a), rect.width() - 10.0 - lead);
+    (if hot { r.on_hover_cursor(CursorIcon::PointingHand) } else { r }, t)
 }
 
 /// Zone cliquable sans dessin (tuiles, cases du calendrier…).
@@ -267,11 +351,14 @@ pub fn zone(ui: &Ui, rect: Rect, name: &str) -> Response {
 }
 
 pub fn bar(p: &Painter, rect: Rect, f: f32) {
+    bar_in(p, rect, f, GOLD);
+}
+pub fn bar_in(p: &Painter, rect: Rect, f: f32, col: Color32) {
     let r = rect.height() / 2.0;
     p.rect_filled(rect, r, Color32::from_black_alpha(90));
     if f > 0.0 {
         let w = (rect.width() * f.min(1.0)).max(rect.height());
-        p.rect_filled(Rect::from_min_size(rect.min, vec2(w, rect.height())), r, GOLD);
+        p.rect_filled(Rect::from_min_size(rect.min, vec2(w, rect.height())), r, col);
     }
 }
 

@@ -3,7 +3,7 @@
 ![](assets/icone.png)
 
 Cinq jeux de solitaire (Klondike, Spider, FreeCell, Pyramid, TriPeaks) avec
-100 niveaux par jeu, défis du jour, carrière, succès et statistiques.
+5 000 niveaux par jeu, défis du jour, carrière, succès et statistiques.
 La salicoque est un vieux nom normand de la crevette.
 
 ## Jouer
@@ -32,7 +32,9 @@ reprise au premier lancement.
   dans `dist/`.
 - `--screenshot <fichier.png>` : enregistre l'image de la fenêtre et quitte.
 - `--icone assets` : redessine l'icône ; `--forge <fils> <échelle>
-  assets/donnes.bin` : refait la réserve de donnes.
+  assets/donnes.bin` : refait la réserve de donnes ;
+  `--niveaux <fils> assets/niveaux.bin` : refait les 25 000 niveaux, tous
+  vérifiés gagnables.
 
 Une étiquette `v…` publie les fichiers à télécharger ; la branche `main` met à
 jour la version web.

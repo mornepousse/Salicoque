@@ -95,6 +95,8 @@ pub struct App {
     pub cal: (i32, u32),
     pub day: NaiveDate,
     pub stat_mode: usize,
+    /// Page de niveaux affichée, si ce n'est pas celle du niveau en cours.
+    pub page: [Option<usize>; 5],
     now: f64,
     last_tick: f64,
     rng: Rng,
@@ -134,6 +136,7 @@ impl App {
             cal: (t.year(), t.month()),
             day: t,
             stat_mode: 0,
+            page: [None; 5],
             now: 0.0,
             last_tick: 0.0,
             rng: Rng(mix(seed)),
@@ -206,6 +209,8 @@ impl App {
 
     pub fn start_level(&mut self, mode: Mode, level: usize) {
         let src = Source::Career { level };
+        self.p.chapter[mode as usize] = level / pool::PER_CHAPTER;
+        self.page[mode as usize] = None;
         if !self.resume(&slot(mode, &src)) {
             self.start(pool::career(mode, level).0, src, Goal::Win);
         }

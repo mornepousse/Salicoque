@@ -43,6 +43,7 @@ impl eframe::App for Shot {
 pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("--niveaux") if args.len() > 2 => return forge::levels(&args[1..]),
         Some("--forge") => return forge::run(&args[1..]),
         Some("--icone") if args.len() > 1 => return art::save_icons(&args[1]),
         Some("--planche") if args.len() > 1 => return art::sheet(&args[1]),
@@ -130,7 +131,7 @@ pub fn open(app: &mut App, name: &str) {
 }
 
 pub fn demo_profile() -> profile::Profile {
-    let mut p = profile::Profile { scale: 1, xp: 41_300, xp_mode: [14_200, 11_900, 6100, 5200, 3900], ..Default::default() };
+    let mut p = profile::Profile { scale: 2, chapter: [1, 0, 2, 0, 0], xp: 41_300, xp_mode: [14_200, 11_900, 6100, 5200, 3900], ..Default::default() };
     let mut rng = cards::Rng(4);
     for (i, m) in p.modes.iter_mut().enumerate() {
         m.played = 40 + rng.below(160) as u32;
@@ -142,7 +143,9 @@ pub fn demo_profile() -> profile::Profile {
         m.best_score = 2000 + rng.below(9000) as i32;
         m.total_time = 20_000.0 + rng.below(30_000) as f64;
         m.by_diff = [(40, 34), (30, 20), (18, 9), (9, 3), (3, 1), (0, 0)];
-        p.career[i] = (0..8 + rng.below(30)).map(|_| [1, 3, 7, 5, 7][rng.below(5)]).collect();
+        for (c, n) in [340, 128, 61, 12, 3].into_iter().enumerate() {
+            p.levels[i][c] = (0..n / (i + 1) + rng.below(9)).map(|_| [1, 3, 7, 5, 7][rng.below(5)]).collect();
+        }
     }
     let t = profile::today();
     for d in 0..24 {
