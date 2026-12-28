@@ -100,8 +100,8 @@ pub fn layout(st: &State, area: Rect) -> Geo {
                 for (i, &card) in st.piles[p].iter().enumerate() {
                     let mut pos = base[p];
                     if m == Mode::Klondike && p == WASTE && st.variant == 3 {
-                        // Les trois dernières cartes sont en éventail.
-                        let k = (i + 3).saturating_sub(len.max(3));
+                        // Ce qui reste du dernier tirage est en éventail.
+                        let k = (i + st.fan as usize).saturating_sub(len);
                         pos.x += k as f32 * (w + gap).min(w * 1.2) * 0.38;
                     }
                     if p == STOCK {

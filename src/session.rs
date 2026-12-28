@@ -48,10 +48,16 @@ pub struct Saved {
     /// Distributions déjà épuisées (Pyramid et TriPeaks en partie libre).
     #[serde(default)]
     pub deal_no: u32,
+    /// TriPeaks : nombres de coups auxquels une annulation a cassé la suite.
+    #[serde(default)]
+    pub breaks: Vec<u32>,
 }
 
 /// Une partie libre de Pyramid ou de TriPeaks donne droit à trois distributions.
 pub const DEALS: u32 = 3;
+
+/// Spider : le coup annulé reste payé, et l'annulation compte comme un coup.
+const UNDO_COST: i32 = 2;
 
 pub struct Session {
     pub s: Saved,
@@ -78,6 +84,7 @@ impl Session {
             run_boards: 0,
             run_score: 0,
             deal_no: 0,
+            breaks: vec![],
         })
     }
 
@@ -85,7 +92,13 @@ impl Session {
         let mut st = State::deal(s.spec);
         let mut past = Vec::new();
         let mut kept = 0;
+        if st.mode == Mode::Spider {
+            st.score = (st.score - UNDO_COST * s.undos as i32).max(0);
+        }
         for &m in &s.moves {
+            if s.breaks.contains(&kept) {
+                st.streak = 0;
+            }
             if !st.legal(m) {
                 break;
             }
@@ -93,7 +106,10 @@ impl Session {
             st.apply(m);
             kept += 1;
         }
-        s.moves.truncate(kept);
+        s.moves.truncate(kept as usize);
+        if s.breaks.contains(&kept) {
+            st.streak = 0;
+        }
         let mut me = Session { s, st, past, outcome: None, stamp: 1 };
         me.check();
         me
@@ -147,15 +163,30 @@ impl Session {
         self.outcome.is_none() && !self.past.is_empty()
     }
 
-    /// Le compteur de coups ne redescend pas : annuler ne contourne pas un
-    /// objectif limité en coups.
+    /// Comme dans le jeu de Windows : le compteur de coups redescend, mais
+    /// annuler coûte un point à Spider et casse la suite à TriPeaks.
     pub fn undo(&mut self) -> bool {
         if !self.can_undo() {
             return false;
         }
         self.st = self.past.pop().unwrap();
         self.s.moves.pop();
+        self.s.count = self.s.count.saturating_sub(1);
         self.s.undos += 1;
+        match self.mode() {
+            Mode::Spider => {
+                for st in self.past.iter_mut().chain([&mut self.st]) {
+                    st.score = (st.score - UNDO_COST).max(0);
+                }
+            }
+            Mode::TriPeaks => {
+                let at = self.s.moves.len() as u32;
+                self.st.streak = 0;
+                self.s.breaks.retain(|&b| b < at);
+                self.s.breaks.push(at);
+            }
+            _ => {}
+        }
         self.stamp += 1;
         true
     }
@@ -164,6 +195,7 @@ impl Session {
         self.st = State::deal(self.s.spec);
         self.past.clear();
         self.s.moves.clear();
+        self.s.breaks.clear();
         self.s.count = 0;
         self.s.elapsed = 0.0;
         self.s.undos = 0;

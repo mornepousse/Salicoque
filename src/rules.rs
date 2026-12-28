@@ -76,6 +76,9 @@ pub struct State {
     pub streak: u16,
     /// Fois où le talon a été retourné.
     pub passes: u16,
+    /// Cartes du talon montrées en éventail (Klondike) : ce qui reste du
+    /// dernier tirage, au moins une.
+    pub fan: u8,
 }
 
 pub const STOCK: usize = 0;
@@ -229,7 +232,7 @@ impl State {
                 piles[STOCK] = deck;
             }
         }
-        State { mode, variant, piles, score, streak: 0, passes: 0 }
+        State { mode, variant, piles, score, streak: 0, passes: 0, fan: 0 }
     }
 
     pub fn copy_from(&mut self, o: &State) {
@@ -239,6 +242,7 @@ impl State {
         self.score = o.score;
         self.streak = o.streak;
         self.passes = o.passes;
+        self.fan = o.fan;
     }
 
     pub fn top(&self, p: usize) -> Option<Card> {
@@ -422,6 +426,7 @@ impl State {
                                 self.add_score(-100);
                             }
                         } else {
+                            self.fan = self.variant.min(self.piles[STOCK].len() as u8);
                             for _ in 0..self.variant {
                                 if let Some(c) = self.piles[STOCK].pop() {
                                     self.piles[WASTE].push(c.face_up());
@@ -482,6 +487,9 @@ impl State {
                 match m {
                     Mode::Klondike => {
                         let f = foundations(m);
+                        if from == WASTE {
+                            self.fan = self.fan.saturating_sub(1).max(1);
+                        }
                         if f.contains(&to) {
                             self.add_score(10);
                         } else if from == WASTE {
@@ -854,30 +862,19 @@ impl State {
         if self.piles.iter().skip(2).any(|p| p.iter().any(|c| !c.up())) {
             return None;
         }
+        // Au Klondike, il faut d'abord avoir placé toute la pioche.
+        if self.mode == Mode::Klondike && !(self.piles[STOCK].is_empty() && self.piles[WASTE].is_empty()) {
+            return None;
+        }
+        let up = foundations(self.mode);
         let mut st = self.clone();
         let mut out = Vec::new();
-        let mut idle = 0;
         while !st.won() {
-            let from = (0..st.piles.len()).find_map(|p| {
-                if (p == STOCK && st.mode == Mode::Klondike) || foundations(st.mode).contains(&p) {
-                    return None;
-                }
-                let c = st.top(p)?;
-                let to = foundations(st.mode).start + c.suit() as usize;
+            let mv = (0..st.piles.len()).filter(|p| !up.contains(p)).find_map(|p| {
+                let to = up.start + st.top(p)?.suit() as usize;
                 let mv = Mv::Move { from: p as u8, n: 1, to: to as u8 };
                 st.legal(mv).then_some(mv)
-            });
-            let mv = match from {
-                Some(mv) => {
-                    idle = 0;
-                    mv
-                }
-                None if st.legal(Mv::Deal) && idle < 60 => {
-                    idle += 1;
-                    Mv::Deal
-                }
-                None => return None,
-            };
+            })?;
             st.apply(mv);
             out.push(mv);
         }

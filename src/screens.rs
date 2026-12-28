@@ -36,13 +36,14 @@ fn rules(m: Mode) -> &'static [&'static str] {
             "But : monter chaque couleur de l'as au roi sur les quatre emplacements du haut.",
             "Dans les colonnes, les cartes descendent en alternant rouge et noir. Une suite se déplace d'un bloc.",
             "Une colonne vide n'accepte qu'un roi.",
-            "Clique sur la pioche pour tirer 1 ou 3 cartes. Quand elle est vide, le talon se retourne autant de fois que tu veux.",
+            "Clique sur la pioche pour tirer 1 ou 3 cartes. Quand elle est vide, le talon se retourne autant de fois que tu veux. Une fois la pioche épuisée et toutes les cartes visibles, la partie peut se terminer toute seule.",
         ],
         Mode::Spider => &[
             "But : former huit suites complètes du roi à l'as, de la même couleur. Elles se rangent toutes seules.",
             "Une carte se pose sur n'importe quelle carte plus haute d'un rang, mais seules les suites d'une même couleur se déplacent d'un bloc.",
             "Une colonne vide accepte tout.",
             "La pioche distribue une carte sur chaque colonne. Aucune colonne ne doit être vide à ce moment-là.",
+            "Tu pars de 500 points. Chaque coup en coûte un, annulation comprise, et chaque suite rangée en rapporte 100.",
         ],
         Mode::FreeCell => &[
             "But : monter chaque couleur de l'as au roi sur les quatre emplacements de droite.",
@@ -60,7 +61,7 @@ fn rules(m: Mode) -> &'static [&'static str] {
         Mode::TriPeaks => &[
             "But : retirer toutes les cartes des trois sommets.",
             "Clique sur une carte découverte juste au-dessus ou juste au-dessous de celle du talon. L'as suit le roi comme le deux.",
-            "Les cartes enchaînées rapportent 100, 300, 500, 700 points… Piocher remet la suite à zéro. Les sommets valent 500, 1 000 puis 5 000 points.",
+            "Les cartes enchaînées rapportent 100, 300, 500, 700 points… Piocher ou annuler remet la suite à zéro. Les sommets valent 500, 1 000 puis 5 000 points.",
             "La pioche ne sert qu'une fois. En partie libre, tu as trois distributions pour marquer le plus de points.",
         ],
     }

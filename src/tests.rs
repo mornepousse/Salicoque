@@ -47,7 +47,7 @@ fn hasard_sans_perte() {
 #[test]
 fn regles_precises() {
     let c = |s, r| Card::new(s, r, 0).face_up();
-    let mk = |mode, n: usize| State { mode, variant: 1, piles: vec![vec![]; n], score: 0, streak: 0, passes: 0 };
+    let mk = |mode, n: usize| State { mode, variant: 1, piles: vec![vec![]; n], score: 0, streak: 0, passes: 0, fan: 0 };
     // Klondike : rouge sur noir, roi seul sur colonne vide.
     let mut st = mk(Mode::Klondike, 13);
     st.piles[6] = vec![c(0, 8)];
@@ -686,4 +686,92 @@ fn dessin_sans_carte_graphique() {
     }
     deltas.iter_mut().for_each(|d| d.clear());
     println!("image la plus lente : {:.1} ms", worst * 1000.0);
+}
+
+/// Klondike : l'éventail ne garde que le dernier tirage, et la fin automatique
+/// attend que la pioche soit épuisée.
+#[test]
+fn pioche_et_fin_automatique() {
+    let c = |s: u8, r: u8| Card::new(s, r, s as usize * 13 + r as usize - 1).face_up();
+    let mut st = State { mode: Mode::Klondike, variant: 3, piles: vec![vec![]; 13], score: 0, streak: 0, passes: 0, fan: 0 };
+    for s in 0..4u8 {
+        st.piles[2 + s as usize] = (1..=11).map(|r| c(s, r)).collect();
+    }
+    // Restent les dames et les rois ; les dames de pique, cœur, trèfle et carreau sont à la pioche.
+    for s in 0..4usize {
+        st.piles[6 + s] = vec![c(s as u8, 13)];
+        st.piles[STOCK].push(c(s as u8, 12).face_down());
+    }
+    assert!(st.easy_finish().is_none(), "pioche pleine");
+    st.apply(Mv::Deal);
+    assert_eq!((st.fan, st.piles[WASTE].len()), (3, 3));
+    for left in [2, 1, 1] {
+        let to = 2 + st.top(WASTE).unwrap().suit();
+        st.apply(Mv::Move { from: WASTE as u8, n: 1, to });
+        assert_eq!(st.fan, left);
+        assert!(st.easy_finish().is_none(), "il reste une carte à piocher");
+    }
+    st.apply(Mv::Deal);
+    assert_eq!((st.fan, st.piles[WASTE].len()), (1, 1));
+    assert!(st.easy_finish().is_none(), "il reste une carte au talon");
+    let to = 2 + st.top(WASTE).unwrap().suit();
+    st.apply(Mv::Move { from: WASTE as u8, n: 1, to });
+    assert_eq!(st.easy_finish().map(|v| v.len()), Some(4));
+
+    // Rejouer une carte ne ramène pas une ancienne dans l'éventail.
+    let mut st = State::deal(Spec { mode: Mode::Klondike, variant: 3, seed: 1, sym: 0 });
+    st.apply(Mv::Deal);
+    st.apply(Mv::Deal);
+    st.fan = 2;
+    st.piles[WASTE].pop();
+    let area = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 740.0));
+    let geo = layout(&st, area);
+    let xs: Vec<f32> = geo.spots.iter().filter(|s| s.pile == WASTE).map(|s| s.pos.x).collect();
+    assert_eq!(xs.len(), 5);
+    assert!(xs[0] == xs[3] && xs[4] > xs[3], "{xs:?}");
+}
+
+/// Annuler : le compteur redescend, Spider paie, TriPeaks perd sa suite. Une
+/// partie rechargée retrouve exactement le même état.
+#[test]
+fn annuler_comme_windows() {
+    let moves = |g: &Session| {
+        let mut v = Vec::new();
+        g.st.moves(&mut v);
+        v
+    };
+    let same = |g: &Session| {
+        let r = Session::load(g.s.clone());
+        assert_eq!((r.st.score, r.st.streak, r.s.count), (g.st.score, g.st.streak, g.s.count));
+    };
+    let new = |mode: Mode, seed| {
+        Session::new(Spec { mode, variant: mode.variants()[0], seed, sym: 0 }, Source::Career { level: 0 }, Goal::Win)
+    };
+    let mut g = new(Mode::Spider, 5);
+    let m = moves(&g)[0];
+    assert!(g.play(m));
+    assert_eq!((g.st.score, g.s.count), (499, 1));
+    assert!(g.undo());
+    assert_eq!((g.st.score, g.s.count), (498, 0));
+    same(&g);
+    assert!(g.play(m) && g.play(moves(&g)[0]) && g.undo() && g.undo());
+    assert_eq!(g.st.score, 494);
+    same(&g);
+
+    // TriPeaks : une donne où deux cartes s'enchaînent.
+    let two = |g: &mut Session| {
+        (0..2).all(|_| {
+            let m = moves(g).into_iter().find(|m| matches!(m, Mv::Move { .. }));
+            m.is_some_and(|m| g.play(m))
+        })
+    };
+    let mut g = (0..200).map(|s| new(Mode::TriPeaks, s)).find_map(|mut g| two(&mut g).then_some(g)).unwrap();
+    assert_eq!((g.st.streak, g.st.score), (2, 400));
+    assert!(g.undo());
+    assert_eq!((g.st.streak, g.st.score), (0, 100));
+    same(&g);
+    let m = moves(&g).into_iter().find(|m| matches!(m, Mv::Move { .. })).unwrap();
+    assert!(g.play(m));
+    assert_eq!((g.st.streak, g.st.score), (1, 200));
+    same(&g);
 }

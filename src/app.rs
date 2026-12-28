@@ -227,6 +227,7 @@ impl App {
             if let Source::Free { diff } = s.source {
                 s.deal_no += 1;
                 s.moves.clear();
+                s.breaks.clear();
                 s.spec = self.new_spec(s.spec.mode, s.spec.variant, diff);
                 self.p.saves.insert(slot(s.spec.mode, &s.source), s);
             }
@@ -260,6 +261,7 @@ impl App {
         }
         s.deal_no += 1;
         s.moves.clear();
+        s.breaks.clear();
         s.spec = self.new_spec(s.spec.mode, s.spec.variant, diff);
         self.enter(Session::load(s));
     }
