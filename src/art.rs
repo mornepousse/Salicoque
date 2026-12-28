@@ -594,65 +594,86 @@ pub fn table(id: u8, w: u32, h: u32) -> Pixmap {
 }
 
 /// Planche de contrôle : toutes les cartes et tous les dos sur une image.
-/// L'icône : une salicoque enroulée autour d'un pique, sur le tapis vert.
+/// L'icône : une carte à jouer dont la figure est une salicoque.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn icon(size: u32) -> Pixmap {
+    // En tout petit : carte plus grande, sans les cœurs ni les détails.
     let small = size <= 32;
     let mut k = Canvas::new(size, size, size as f32 / 100.0);
-    let (ground, body, dark, cream) = (0x17503A, 0xF58A6C, 0xD9604A, 0xFFF1DF);
-    k.fill(&rrect(3.0, 3.0, 94.0, 94.0, 22.0), ground);
+    let (white, red, dark) = (0xFFFBF3, 0xE2553F, 0xB83E2C);
+    k.fill(&rrect(3.0, 3.0, 94.0, 94.0, 22.0), 0x1F6B4C);
+    let (turn, zoom) = if small { (0.0, 1.05) } else { (7.0, 1.0) };
+    let t = Transform::from_translate(50.0, 50.0).pre_rotate(turn).pre_scale(zoom, zoom).pre_translate(-50.0, -50.0);
+    k.with(t, |k| {
+        let (x, w) = if small { (16.0, 68.0) } else { (21.0, 58.0) };
+        if !small {
+            k.fill_c(&rrect(x + 1.5, 13.5, w, 78.0, 7.0), Color::from_rgba8(12, 59, 41, 90));
+        }
+        k.fill(&rrect(x, 11.0, w, 78.0, 7.0), white);
+        if small {
+            let t = Transform::from_translate(50.0, 50.0).pre_scale(1.3, 1.3).pre_translate(-50.5, -52.5);
+            k.with(t, |k| shrimp(k, white, red, dark, true));
+        } else {
+            k.suit(1, 30.0, 20.5, 10.0, red);
+            k.with(Transform::from_rotate_at(180.0, 50.0, 50.0), |k| k.suit(1, 30.0, 20.5, 10.0, red));
+            shrimp(k, white, red, dark, false);
+        }
+    });
+    k.pm
+}
+
+/// Une crevette enroulée, coupée d'anneaux de la couleur du fond.
+#[cfg(not(target_arch = "wasm32"))]
+fn shrimp(k: &mut Canvas, ground: u32, body: u32, dark: u32, small: bool) {
     // Ligne du dos : une spirale qui se resserre, de la tête (0) à la queue (1).
     let mid = |t: f32| {
-        let a = (188.0 + 246.0 * t).to_radians();
-        let r = 28.0 - 3.5 * t;
-        (51.0 + r * a.cos(), 51.5 + r * a.sin(), a)
+        let a = (190.0 + 248.0 * t).to_radians();
+        let r = 19.0 - 3.0 * t;
+        (51.0 + r * a.cos(), 53.0 + r * a.sin())
     };
-    let half = |t: f32| if t < 0.2 { 12.0 * (0.12 + 0.88 * (t / 0.2 * 1.5708).sin()) } else { 12.0 - 8.2 * ((t - 0.2) / 0.8).powf(1.15) };
+    let way = |t: f32| {
+        let ((x0, y0), (x1, y1)) = (mid(t - 0.002), mid(t + 0.002));
+        (y1 - y0).atan2(x1 - x0)
+    };
+    let half = |t: f32| {
+        if t < 0.2 { 9.0 * (0.12 + 0.88 * (t / 0.2 * 1.5708).sin()) } else { 9.0 - 6.2 * ((t - 0.2) / 0.8).powf(1.15) }
+    };
+    // Point au travers du corps : 1 sur le dos, -1 sur le ventre.
     let side = |t: f32, k: f32| {
-        let (x, y, a) = mid(t);
-        (x + a.cos() * half(t) * k, y + a.sin() * half(t) * k)
+        let ((x, y), a) = (mid(t), way(t));
+        (x + a.sin() * half(t) * k, y - a.cos() * half(t) * k)
     };
-    // Queue : trois palmes.
-    let (tx, ty, ta) = mid(1.0);
-    for (turn, len, c) in [(-34.0, 15.0, dark), (34.0, 15.0, dark), (0.0, 17.0, body)] {
-        k.with(Transform::from_translate(tx, ty).pre_rotate(ta.to_degrees() + 90.0 + turn), |k| {
-            let d = format!("M-2 0 C{} -5.5 {} -5 {len} 0 C{} 5 {} 5.5 -2 0 Z", len * 0.4, len * 0.85, len * 0.85, len * 0.4);
-            k.d(&d, c);
+    let (tx, ty) = mid(1.0);
+    for (turn, len, c) in [(-34.0, 10.6, dark), (34.0, 10.6, dark), (0.0, 12.0, body)] {
+        k.with(Transform::from_translate(tx, ty).pre_rotate(way(1.0).to_degrees() + turn), |k| {
+            let (a, b) = (len * 0.4, len * 0.85);
+            k.d(&format!("M-2 0 C{a} -4.2 {b} -3.8 {len} 0 C{b} 3.8 {a} 4.2 -2 0 Z"), c);
         });
     }
-    // Corps d'un seul tenant.
     let mut b = PathBuilder::new();
-    let n = 60;
-    for i in 0..=n {
-        let (x, y) = side(i as f32 / n as f32, 1.0);
+    let n = 90;
+    let back = (0..=n).map(|i| side(i as f32 / n as f32, 1.0));
+    let belly = (0..=n).rev().map(|i| side(i as f32 / n as f32, -1.0));
+    for (i, (x, y)) in back.chain(belly).enumerate() {
         if i == 0 { b.move_to(x, y) } else { b.line_to(x, y) }
-    }
-    for i in (0..=n).rev() {
-        let (x, y) = side(i as f32 / n as f32, -1.0);
-        b.line_to(x, y);
     }
     b.close();
     k.fill(&b.finish().unwrap(), body);
-    // Anneaux : de fines coupes courbes.
-    let cuts: &[f32] = if small { &[0.36, 0.58, 0.8] } else { &[0.34, 0.47, 0.6, 0.73, 0.86] };
-    for &t in cuts {
-        let (a, c, m) = (side(t, 1.12), side(t, -1.12), side(t + 0.045, 0.0));
+    for t in if small { vec![0.38, 0.62] } else { vec![0.34, 0.48, 0.62, 0.76] } {
+        let (a, c, m) = (side(t, 1.15), side(t, -1.15), side(t + 0.045, 0.0));
         let mut b = PathBuilder::new();
         b.move_to(a.0, a.1);
         b.quad_to(m.0 * 2.0 - (a.0 + c.0) / 2.0, m.1 * 2.0 - (a.1 + c.1) / 2.0, c.0, c.1);
-        k.stroke(&b.finish().unwrap(), ground, if small { 3.4 } else { 2.0 });
+        k.stroke(&b.finish().unwrap(), ground, if small { 3.0 } else { 1.7 });
     }
-    // Antennes et œil.
-    let (hx, hy) = side(0.03, 0.4);
-    let w = if small { 3.2 } else { 1.9 };
-    k.dl(&format!("M{hx} {hy} C{} {} {} {} {} {}", hx - 5.0, hy + 14.0, hx - 1.0, hy + 26.0, hx + 10.0, hy + 33.0), body, w);
+    let (x, y) = side(0.03, 0.4);
+    let at = |dx: f32, dy: f32| format!("{} {}", x + dx, y + dy);
+    k.dl(&format!("M{x} {y} C{} {} {}", at(-4.0, 10.0), at(-1.0, 18.0), at(7.0, 23.0)), body, if small { 2.6 } else { 1.5 });
     if !small {
-        k.dl(&format!("M{hx} {hy} C{} {} {} {} {} {}", hx + 2.0, hy + 11.0, hx + 6.0, hy + 18.0, hx + 14.0, hy + 22.0), body, w);
+        k.dl(&format!("M{x} {y} C{} {} {}", at(1.5, 7.0), at(4.0, 12.0), at(9.0, 15.0)), body, 1.5);
     }
     let (ex, ey) = side(0.13, 0.12);
-    k.circle(ex, ey, if small { 3.4 } else { 2.7 }, ground);
-    k.suit(0, 52.0, 51.5, if small { 27.0 } else { 24.0 }, cream);
-    k.pm
+    k.circle(ex, ey, if small { 2.6 } else { 2.0 }, ground);
 }
 
 /// Enregistre l'icône pour Linux et le web (PNG) et pour Windows (ICO).
